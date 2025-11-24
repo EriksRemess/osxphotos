@@ -57,12 +57,63 @@ class AdjustmentsInfo:
             plist: a plist dict as loaded by plistlib
 
         Returns:
-            decoded adjustmentsData as dict
-        """
+            decoded adjustmentData as a Python object (usually dict)
 
-        return json.loads(
-            zlib.decompress(plist["adjustmentData"], -zlib.MAX_WBITS).decode()
-        )
+        Raises:
+            AdjustmentsDecodeError if the data cannot be decoded
+        """
+        data = plist.get("adjustmentData")
+        if data is None:
+            return None
+
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        if not isinstance(data, (bytes, bytearray)):
+            raise AdjustmentsDecodeError(
+                f"'adjustmentData' must be bytes, got {type(data)}"
+            )
+
+        def _decode_bytes(b: bytes):
+            """Try to decode raw bytes as binary plist, JSON, or XML plist.
+
+            Returns decoded object or None if not decodable.
+            """
+            # binary plist
+            if b.startswith(b"bplist00"):
+                try:
+                    return plistlib.loads(b)
+                except Exception:
+                    pass
+
+            # JSON text
+            try:
+                return json.loads(b.decode("utf-8"))
+            except Exception:
+                pass
+
+            # XML / other plist
+            try:
+                return plistlib.loads(b)
+            except Exception:
+                pass
+
+            return None
+
+        result = _decode_bytes(data)
+        if result is not None:
+            return result
+
+        for wbits in (-zlib.MAX_WBITS, zlib.MAX_WBITS):
+            try:
+                decompressed = zlib.decompress(data, wbits)
+            except zlib.error:
+                continue
+
+            result = _decode_bytes(decompressed)
+            if result is not None:
+                return result
+
+        raise AdjustmentsDecodeError("Could not decode adjustmentData as plist or JSON")
 
     def _load_plist_file(self, plist_file):
         """Load plist file from disk
